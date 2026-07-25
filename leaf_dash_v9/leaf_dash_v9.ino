@@ -19,6 +19,9 @@
 #define REFRESH_MS     500
 #define GEAR_RATIO             7.94f
 #define TIRE_CIRCUMFERENCE_M   1.975f
+// Initial odometer reading, seeded into flash exactly once on a fresh device.
+#define ODO_INITIAL_MILES      150000.0
+#define METERS_PER_MILE        1609.344
 
 WebServer server(80);
 
@@ -405,6 +408,17 @@ void setup() {
   g_use_fahrenheit = prefs.getBool("use_f", false);
   g_use_odo_miles  = prefs.getBool("odo_mi", false);
   g_odo_meters     = prefs.getDouble("odo_m", 0.0);
+
+  // One-time odometer seed: set the starting reading once on a device that has
+  // never been seeded, then never overwrite it again so real accumulated
+  // mileage is preserved. Erasing flash (or a fresh chip) re-seeds it.
+  if (!prefs.getBool("odo_seeded", false)) {
+    g_odo_meters = ODO_INITIAL_MILES * METERS_PER_MILE;
+    prefs.putDouble("odo_m", g_odo_meters);
+    prefs.putBool("odo_seeded", true);
+    Serial.printf("[Odo] seeded to %.0f miles\n", ODO_INITIAL_MILES);
+  }
+
   Serial.printf("[Prefs] mph=%d f=%d odo_mi=%d odo=%.1f km\n",
                 g_use_mph, g_use_fahrenheit, g_use_odo_miles, g_odo_meters / 1000.0);
 

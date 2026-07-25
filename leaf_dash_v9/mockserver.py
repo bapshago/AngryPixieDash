@@ -33,14 +33,14 @@ DIAGNOSTIC_HTML  = load_html("diagnosticpage.h")
 
 # ── shared state ─────────────────────────────────────────────────────────────
 
-# A seeded odometer value (metres) makes the preview look like a real, already-
-# driven car. On the ESP32 this starts at 0 and is persisted to flash; here it
-# just lives in memory and accumulates while the mock server runs.
+# Seed the odometer to match the ESP32's one-time seed (150,000 miles). On the
+# device this is persisted to flash; here it just lives in memory and
+# accumulates while the mock server runs.
 state = {
     "use_mph": False,
     "use_fahrenheit": False,
     "use_odo_miles": False,
-    "odo_m": 63_421_000.0,   # ~63,421 km
+    "odo_m": 150_000 * 1609.344,   # 150,000 miles
     "_odo_last_t": None,
 }
 
