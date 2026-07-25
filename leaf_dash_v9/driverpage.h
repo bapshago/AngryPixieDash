@@ -147,6 +147,37 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       transition: transform 0.3s ease-out;
     }
 
+    /* Odometer – classic boxed readout under the gauge cluster */
+    .odometer-row {
+      display: flex;
+      justify-content: center;
+      align-items: baseline;
+      gap: 8px;
+      width: 100%;
+      margin-top: 8px;
+    }
+    .odo-label {
+      font-size: 0.8em;
+      letter-spacing: 0.15em;
+      color: #888;
+    }
+    .odo-value {
+      font-family: 'Consolas', 'Menlo', monospace;
+      font-size: 1.5em;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #eee;
+      background: #1a1a1a;
+      border: 1px solid #333;
+      border-radius: 5px;
+      padding: 2px 10px;
+    }
+    .odo-unit {
+      font-size: 0.85em;
+      color: #4af;
+      min-width: 1.6em;
+    }
+
     .status-box {
       width: 100%;
       background: #111;
@@ -216,6 +247,12 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     </div>
   </div>
   </div><!-- /gauge-cluster -->
+
+  <div class="odometer-row">
+    <span class="odo-label">ODO</span>
+    <span class="odo-value" id="odoValue">------</span>
+    <span class="odo-unit" id="odoUnit">mi</span>
+  </div>
 
   <div class="status-box">
     <div class="row"><span class="lbl">Plug</span><span class="val" id="plug">--</span></div>
@@ -520,6 +557,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       } else {
         etaRow.style.display = "none";
       }
+
+      // Odometer – unit chosen on the diagnostics page, value persisted on the ESP32
+      const useOdoMiles = data.use_odo_miles;
+      const odoVal = useOdoMiles ? (data.odo_mi ?? 0) : (data.odo_km ?? 0);
+      document.getElementById("odoValue").textContent =
+        Math.floor(odoVal).toLocaleString();
+      document.getElementById("odoUnit").textContent = useOdoMiles ? "mi" : "km";
 
       // Drive direction & op-mode
       updateDriveDirection(data.drive_direction);

@@ -77,9 +77,15 @@ const char DIAGNOSTICS_HTML[] PROGMEM = R"rawliteral(
       <button id="btnC" onclick="setTemp('c')">°C</button>
       <button id="btnF" onclick="setTemp('f')">°F</button>
     </div>
+    <div class="unit-toggle" style="margin-top:12px;">
+      <span class="label">Odometer:</span>
+      <button id="btnKm" onclick="setOdoUnit('km')">KM</button>
+      <button id="btnMi" onclick="setOdoUnit('mi')">MILES</button>
+    </div>
   </div>
 
   <div class="data-box">
+    <div><span class="label">Odometer:</span> <span id="odometer">--</span></div>
     <div><span class="label">DC Bus Voltage:</span> <span id="voltage">--</span> V</div>
     <div><span class="label">12V Battery:</span> <span id="aux_12v">--</span> V</div>
     <div><span class="label">ZombieVerter 0x31A raw:</span> <span id="raw31a" style="font-family:monospace;">--</span></div>
@@ -105,6 +111,11 @@ const char DIAGNOSTICS_HTML[] PROGMEM = R"rawliteral(
       updateTempButtons(unit === 'f');
     }
 
+    async function setOdoUnit(unit) {
+      await fetch('/api/setodounit?unit=' + unit, { method: 'POST' });
+      updateOdoButtons(unit === 'mi');
+    }
+
     function updateUnitButtons(useMph) {
       document.getElementById("btnKph").classList.toggle("active", !useMph);
       document.getElementById("btnMph").classList.toggle("active", useMph);
@@ -113,6 +124,11 @@ const char DIAGNOSTICS_HTML[] PROGMEM = R"rawliteral(
     function updateTempButtons(useF) {
       document.getElementById("btnC").classList.toggle("active", !useF);
       document.getElementById("btnF").classList.toggle("active", useF);
+    }
+
+    function updateOdoButtons(useMiles) {
+      document.getElementById("btnKm").classList.toggle("active", !useMiles);
+      document.getElementById("btnMi").classList.toggle("active", useMiles);
     }
 
     function toF(c) { return c == null ? null : +(c * 9 / 5 + 32).toFixed(1); }
@@ -125,6 +141,12 @@ const char DIAGNOSTICS_HTML[] PROGMEM = R"rawliteral(
         const tempUnit = useF ? '°F' : '°C';
         const invTemp   = useF ? toF(data.inv_temp_c)   : data.inv_temp_c;
         const motorTemp = useF ? toF(data.motor_temp_c) : data.motor_temp_c;
+
+        const useMiles = data.use_odo_miles;
+        const odoVal = useMiles ? data.odo_mi : data.odo_km;
+        document.getElementById("odometer").textContent =
+          (odoVal == null ? '--' : Math.floor(odoVal).toLocaleString())
+          + (useMiles ? ' mi' : ' km');
 
         document.getElementById("voltage").textContent = data.voltage_v ?? '--';
         document.getElementById("aux_12v").textContent = data.aux_12v ?? '--';
@@ -146,6 +168,7 @@ const char DIAGNOSTICS_HTML[] PROGMEM = R"rawliteral(
 
         updateUnitButtons(data.use_mph);
         updateTempButtons(data.use_fahrenheit);
+        updateOdoButtons(data.use_odo_miles);
       } catch (e) {
         console.error('Error fetching diagnostics data:', e);
       }

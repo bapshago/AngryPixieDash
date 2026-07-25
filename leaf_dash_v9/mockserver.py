@@ -33,7 +33,16 @@ DIAGNOSTIC_HTML  = load_html("diagnosticpage.h")
 
 # ── shared state ─────────────────────────────────────────────────────────────
 
-state = {"use_mph": False, "use_fahrenheit": False}
+# A seeded odometer value (metres) makes the preview look like a real, already-
+# driven car. On the ESP32 this starts at 0 and is persisted to flash; here it
+# just lives in memory and accumulates while the mock server runs.
+state = {
+    "use_mph": False,
+    "use_fahrenheit": False,
+    "use_odo_miles": False,
+    "odo_m": 63_421_000.0,   # ~63,421 km
+    "_odo_last_t": None,
+}
 
 # ── animated test data (mirrors generateTestData() in the .ino) ──────────────
 
@@ -67,6 +76,13 @@ def make_api_data():
     kph = rpm_to_kph(rpm)
     mph = kph_to_mph(kph)
 
+    # Accumulate the odometer from the current mock speed (mirrors updateOdometer()).
+    if state["_odo_last_t"] is not None:
+        dt = t - state["_odo_last_t"]
+        state["odo_m"] += abs(kph) * (1000.0 / 3600.0) * dt
+    state["_odo_last_t"] = t
+    odo_km = state["odo_m"] / 1000.0
+
     drivedir = max(-1, min(1, drivedir))
 
     return {
@@ -92,6 +108,9 @@ def make_api_data():
         "obc_status_text": OBC_TEXT[obc_idx],
         "use_mph":         state["use_mph"],
         "use_fahrenheit":  state["use_fahrenheit"],
+        "odo_km":          round(odo_km, 1),
+        "odo_mi":          round(kph_to_mph(odo_km), 1),
+        "use_odo_miles":   state["use_odo_miles"],
     }
 
 # ── request handler ───────────────────────────────────────────────────────────
@@ -141,6 +160,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 state["use_fahrenheit"] = False
             self.send_response_body(200, "application/json",
                                     json.dumps({"use_fahrenheit": state["use_fahrenheit"]}))
+        elif path == "/api/setodounit":
+            unit = qs.get("unit", [""])[0]
+            if unit == "mi":
+                state["use_odo_miles"] = True
+            elif unit == "km":
+                state["use_odo_miles"] = False
+            self.send_response_body(200, "application/json",
+                                    json.dumps({"use_odo_miles": state["use_odo_miles"]}))
         else:
             self.send_response_body(404, "text/plain", "Not found")
 

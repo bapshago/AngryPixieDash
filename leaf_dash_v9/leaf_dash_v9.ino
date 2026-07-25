@@ -3,6 +3,8 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <Preferences.h>
+#include <math.h>
 #include "driver/twai.h"
 #include "driverpage.h"
 #include "diagnosticpage.h"
@@ -19,6 +21,11 @@
 #define TIRE_CIRCUMFERENCE_M   1.975f
 
 WebServer server(80);
+
+// Non-volatile storage (NVS/flash) for settings and the odometer, so they
+// survive a reboot or power loss. Opened once in setup() and kept open.
+Preferences prefs;
+#define PREFS_NAMESPACE "apdash"
 
 // Captive-portal DNS: answer every lookup with our own IP so tablets
 // believe the AP has internet and stay connected automatically.
@@ -45,6 +52,12 @@ volatile uint8_t g_31a_dlc = 0;
 bool TEST_MODE = false; // sends test data for dev
 bool g_use_mph = false;
 bool g_use_fahrenheit = false;
+bool g_use_odo_miles = false;  // odometer display: false = km, true = miles
+
+// Total distance ever travelled, in metres. Integrated from vehicle speed in
+// loop() and persisted to NVS so the reading is retained across reboots.
+// Only touched from the main loop/HTTP task, so no volatile/locking needed.
+double g_odo_meters = 0.0;
 
 static inline float fahrenheit_to_celsius(uint8_t f) {
   return (float(f) - 32.0f) * (5.0f / 9.0f);
@@ -55,6 +68,41 @@ static inline float rpm_to_kph(int32_t rpm) {
   return (float)rpm * (TIRE_CIRCUMFERENCE_M / 60.0f) * (3.6f / GEAR_RATIO);
 }
 static inline float kph_to_mph(float kph) { return kph * 0.621371f; }
+
+// ── Odometer ────────────────────────────────────────────────────────────────
+// Integrate vehicle speed into distance and persist it, without wearing out
+// the flash: the running total lives in RAM and is written to NVS at most once
+// every ODO_SAVE_INTERVAL_MS (and only when it has actually changed). Worst
+// case a hard power cut loses up to that interval of distance.
+#define ODO_SAVE_INTERVAL_MS 30000UL
+
+void updateOdometer() {
+  static uint32_t last_tick_ms = 0;
+  static uint32_t last_save_ms = 0;
+  static double   last_saved_m = 0.0;
+
+  uint32_t now = millis();
+  if (last_tick_ms == 0) { last_tick_ms = now; last_save_ms = now; return; }
+
+  uint32_t dt_ms = now - last_tick_ms;
+  if (dt_ms < 250) return;         // integrate ~4x/second
+  last_tick_ms = now;
+
+  float kph = rpm_to_kph(g_motor_rpm);
+  if (isfinite(kph)) {
+    // Count distance in either direction (reverse still adds mileage).
+    // metres = speed(m/s) * seconds = (kph * 1000/3600) * (dt_ms/1000)
+    g_odo_meters += (double)fabsf(kph) * (1000.0 / 3600.0) * (dt_ms / 1000.0);
+  }
+
+  if (now - last_save_ms >= ODO_SAVE_INTERVAL_MS) {
+    last_save_ms = now;
+    if (fabs(g_odo_meters - last_saved_m) >= 1.0) {
+      prefs.putDouble("odo_m", g_odo_meters);
+      last_saved_m = g_odo_meters;
+    }
+  }
+}
 
 bool twai_init() {
   twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
@@ -289,7 +337,13 @@ void handleApiData() {
   }
   j += "\"obc_status_text\":\"" + String(obcStatusText(obc)) + "\",";
   j += "\"use_mph\":" + String(g_use_mph ? "true" : "false") + ",";
-  j += "\"use_fahrenheit\":" + String(g_use_fahrenheit ? "true" : "false");
+  j += "\"use_fahrenheit\":" + String(g_use_fahrenheit ? "true" : "false") + ",";
+
+  double odo_km = g_odo_meters / 1000.0;
+  double odo_mi = odo_km * 0.621371;
+  j += "\"odo_km\":" + String(odo_km, 1) + ",";
+  j += "\"odo_mi\":" + String(odo_mi, 1) + ",";
+  j += "\"use_odo_miles\":" + String(g_use_odo_miles ? "true" : "false");
   j += "}";
 
   server.sendHeader("Cache-Control", "no-store");
@@ -310,6 +364,7 @@ void handleSetUnit() {
     String unit = server.arg("unit");
     if (unit == "mph") g_use_mph = true;
     else if (unit == "kph") g_use_mph = false;
+    prefs.putBool("use_mph", g_use_mph);   // retained across reboots
   }
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", String("{\"use_mph\":") + (g_use_mph ? "true" : "false") + "}");
@@ -320,9 +375,21 @@ void handleSetTemp() {
     String unit = server.arg("unit");
     if (unit == "f") g_use_fahrenheit = true;
     else if (unit == "c") g_use_fahrenheit = false;
+    prefs.putBool("use_f", g_use_fahrenheit);   // retained across reboots
   }
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", String("{\"use_fahrenheit\":") + (g_use_fahrenheit ? "true" : "false") + "}");
+}
+
+void handleSetOdoUnit() {
+  if (server.hasArg("unit")) {
+    String unit = server.arg("unit");
+    if (unit == "mi") g_use_odo_miles = true;
+    else if (unit == "km") g_use_odo_miles = false;
+    prefs.putBool("odo_mi", g_use_odo_miles);   // retained across reboots
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", String("{\"use_odo_miles\":") + (g_use_odo_miles ? "true" : "false") + "}");
 }
 
 
@@ -330,6 +397,16 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.println("\n[EV Dashboard] Booting...");
+
+  // Restore persisted settings and odometer from NVS (flash). Defaults apply
+  // on a brand-new device where these keys don't exist yet.
+  prefs.begin(PREFS_NAMESPACE, false);
+  g_use_mph        = prefs.getBool("use_mph", false);
+  g_use_fahrenheit = prefs.getBool("use_f", false);
+  g_use_odo_miles  = prefs.getBool("odo_mi", false);
+  g_odo_meters     = prefs.getDouble("odo_m", 0.0);
+  Serial.printf("[Prefs] mph=%d f=%d odo_mi=%d odo=%.1f km\n",
+                g_use_mph, g_use_fahrenheit, g_use_odo_miles, g_odo_meters / 1000.0);
 
   WiFi.mode(WIFI_AP);
   bool ap_ok = WiFi.softAP(AP_SSID, AP_PASSWORD);
@@ -354,6 +431,7 @@ void setup() {
   server.on("/diagnostics", HTTP_GET, handleDiagnostics);
   server.on("/api/setunit", HTTP_POST, handleSetUnit);
   server.on("/api/settemp", HTTP_POST, handleSetTemp);
+  server.on("/api/setodounit", HTTP_POST, handleSetOdoUnit);
 
   // Connectivity-check handlers so tablets don't flag "no internet"
   server.on("/generate_204", HTTP_GET, []() {          // Android
@@ -389,5 +467,6 @@ void setup() {
 void loop() {
   dnsServer.processNextRequest();
   server.handleClient();
+  updateOdometer();
   delay(2);
 }

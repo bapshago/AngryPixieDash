@@ -15,7 +15,11 @@ dashboard designed for an iPad (10.9", portrait) mounted in the dash.
 - State of charge bar with range estimate (22 kWh pack, 3.9 mi/kWh)
 - Estimated time-to-full while charging
 - Charge port side indicator
-- Service/diagnostics page with unit toggles and raw readings
+- Odometer on the driver page, switchable between miles and km
+- Service/diagnostics page with unit toggles (speed, temperature, odometer)
+  and raw readings
+- Settings and the odometer are persisted to the ESP32's flash (NVS), so unit
+  choices and accumulated distance survive a reboot or power loss
 - Red bezel band styling to match the car's anodized gauge bezels
 - Captive-portal DNS + OS connectivity-check endpoints so tablets treat
   the AP as "online" and reconnect to it automatically
