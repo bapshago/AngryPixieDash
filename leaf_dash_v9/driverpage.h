@@ -101,6 +101,51 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       color: #4af;
     }
 
+    /* ── Critical low-battery warning (SOC < 10%) ─────────────────────── */
+    /* Flash used by the SOC readout and bar: hard on/off red blink. */
+    @keyframes lowBattBlink {
+      0%, 49%   { opacity: 1; }
+      50%, 100% { opacity: 0.12; }
+    }
+    .flash-red {
+      color: #ff2a2a !important;
+      animation: lowBattBlink 0.7s steps(1, end) infinite;
+    }
+    .charge-bar.critical {
+      animation: lowBattBlink 0.7s steps(1, end) infinite;
+      box-shadow: 0 0 12px 2px rgba(255,0,0,0.8);
+    }
+
+    /* Big fixed banner across the top — impossible to miss. Flashes by
+       swapping background/text colour so the words stay readable. */
+    @keyframes bannerFlash {
+      0%, 49%   { background: #d40000; color: #fff; }
+      50%, 100% { background: #350000; color: #ff6b6b; }
+    }
+    .low-batt-banner {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 9999;
+      text-align: center;
+      padding: 16px 12px;
+      border-bottom: 3px solid #ff6b6b;
+      box-shadow: 0 3px 16px rgba(0,0,0,0.7);
+      animation: bannerFlash 0.7s steps(1, end) infinite;
+    }
+    .low-batt-banner.show { display: block; }
+    .low-batt-banner .big {
+      font-size: 1.8em;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .low-batt-banner .sub {
+      font-size: 1.1em;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+
     /* small gauges sit in a single horizontal row */
     .small-gauges-row {
       display: flex;
@@ -197,6 +242,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </style>
 </head>
 <body>
+
+<!-- Critical low-battery warning: shown only when SOC < 10% -->
+<div id="lowBattBanner" class="low-batt-banner">
+  <div class="big">⚠ Battery Critically Low ⚠</div>
+  <div class="sub">Charge vehicle immediately — do not proceed</div>
+</div>
+
 <div class="page">
 
   <!-- Shop wordmark -->
@@ -528,11 +580,28 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       updateGauge("motorTemp", motorTempVal, tempMax, tempUnit);
 
       // Charge bar + range estimate (22 kWh pack, 3.9 mi/kWh)
+      const LOW_SOC = 10;   // below this, warn hard — battery damage risk
       const soc  = data.charge_state ?? 0;
       const fill = document.getElementById("chargeFill");
-      fill.style.width           = `${soc}%`;
-      fill.style.backgroundColor = soc < 15 ? "#FF0000" : "#00e040";
-      document.getElementById("chargeText").textContent = `${Math.round(soc)}%`;
+      const bar  = fill.parentElement;              // .charge-bar track
+      const chargeText = document.getElementById("chargeText");
+      const banner = document.getElementById("lowBattBanner");
+      fill.style.width = `${soc}%`;
+
+      if (soc < LOW_SOC) {
+        // Critically low: don't show the number — flash red and warn.
+        fill.style.backgroundColor = "#FF0000";
+        bar.classList.add("critical");
+        chargeText.textContent = "LOW";
+        chargeText.classList.add("flash-red");
+        banner.classList.add("show");
+      } else {
+        fill.style.backgroundColor = soc < 15 ? "#FF0000" : "#00e040";
+        bar.classList.remove("critical");
+        chargeText.textContent = `${Math.round(soc)}%`;
+        chargeText.classList.remove("flash-red");
+        banner.classList.remove("show");
+      }
       const kwhRemaining = (soc / 100) * 22;
       const rangeVal = useMph
         ? Math.round(kwhRemaining * 3.9) + " mi"
